@@ -14,7 +14,7 @@ pip install -r requirements.txt
 python main.py                 # o:  python main.py documento.pdf
 ```
 
-Probado con PySide6 6.12 y PyMuPDF 2.0 en Linux (ver «Qué se ha probado»).
+Ver «Qué se ha probado» más abajo.
 
 ## OCR (opcional)
 
@@ -56,15 +56,15 @@ Ctrl+O abrir · Ctrl+S guardar · Ctrl+Shift+S guardar como · Ctrl+P imprimir �
 
 ## Qué se ha probado
 
-Tres baterías automáticas (en `tests/`): operaciones sobre PDFs (`test_ops.py`), interfaz simulando ratón y teclado sobre la ventana real (`test_gui.py`) y diálogos/flujos de documento (`test_dialogs.py`).
+`tests/test_privacidad.py` cubre la redacción, las contraseñas y restricciones, y el aviso de copias sin proteger:
 
 ```bash
-python tests/test_ops.py
-QT_QPA_PLATFORM=offscreen python tests/test_gui.py       # en Windows: set QT_QPA_PLATFORM=offscreen
-QT_QPA_PLATFORM=offscreen python tests/test_dialogs.py
+python -m unittest discover -s tests -v
 ```
 
-Se ejecutaron en Linux sin pantalla real. **No** se han probado en Windows/macOS, con una impresora física (solo imprimiendo a PDF) ni el gesto real de arrastrar miniaturas con el ratón (sí la lógica de reordenación y los botones Mover arriba/abajo).
+GitHub Actions las ejecuta en Windows con cada cambio en `main` y antes de crear el instalador, con la versión de PyMuPDF del instalador y con la más reciente.
+
+**No** hay pruebas automáticas del reconocimiento OCR, de la impresión ni del uso con ratón.
 
 ## Instalador para Windows
 
