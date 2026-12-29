@@ -194,6 +194,49 @@ class Contrasena(Base):
             self.assertFalse(d.metadata["encryption"])
         m.close()
 
+    def test_aviso_copias_sin_proteger(self):
+        from unittest import mock
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from pdfstudio import window
+        self.app = QApplication.instance() or QApplication([])
+        ini = QSettings(self.path("s.ini"), QSettings.Format.IniFormat)
+        plain = self.path("n.pdf")
+        d = pymupdf.open()
+        d.new_page()
+        d.save(plain)
+        prot, out = self.make(""), self.path("out.pdf")
+        ok = window.dialogs.QDialog.DialogCode.Accepted
+        B = QMessageBox.StandardButton
+
+        def dialog(name, **values):
+            m = mock.Mock(**{f"{k}.return_value": x for k, x in values.items()})
+            m.exec.return_value = ok
+            cls = mock.Mock(return_value=m, DialogCode=window.dialogs.QDialog.DialogCode)
+            return mock.patch.object(window.dialogs, name, cls)
+
+        def actions(src):
+            return {
+                "extract_pages": mock.patch.object(window.dialogs, "pick_save", return_value=out),
+                "merge_pdfs": dialog("MergeDialog", items=[(plain, None), (src, None)], out_path=out, bookmarks=True),
+                "split_pdf": dialog("SplitDialog", groups=[[0]], out_dir=self.dir, base_name="out"),
+                "compress": dialog("CompressDialog", values=(0, out)),
+                "ocr": dialog("OcrDialog", values=dict(out_path=out, lang="spa", dpi=72, skip=True)),
+            }
+
+        for src, answer, warned, runs in ((prot, B.Cancel, 1, 0), (prot, B.Yes, 1, 1), (plain, B.Yes, 0, 1)):
+            with mock.patch.object(window, "QSettings", lambda *a: ini):
+                m = window.MainWindow([src])
+            for name, patch in actions(src).items():
+                with self.subTest(accion=name, protegido=src == prot, respuesta=answer.name), patch, \
+                        mock.patch.object(window.QMessageBox, "warning", return_value=answer) as warn, \
+                        mock.patch.object(window.dialogs, "run_task", return_value=(False, None)) as task, \
+                        mock.patch.object(window.ops, "extract_pages") as extract:
+                    getattr(m, name)()
+                    self.assertEqual(warn.call_count, warned)
+                    self.assertEqual(task.call_count + extract.call_count, runs)
+            m.close()
+
 
 if __name__ == "__main__":
     unittest.main()

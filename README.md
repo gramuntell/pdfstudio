@@ -50,7 +50,7 @@ Ctrl+O abrir · Ctrl+S guardar · Ctrl+Shift+S guardar como · Ctrl+P imprimir �
 - **La firma es una imagen**, no una firma digital con certificado.
 - **Formularios:** se rellenan campos AcroForm estándar. No se ejecutan los scripts de JavaScript de los formularios (cálculos automáticos) ni se soportan formularios XFA.
 - **Las restricciones de un PDF protegido** (imprimir/copiar/modificar) son orientativas: algunos programas las ignoran. Lo que protege de verdad es la contraseña para abrir.
-- Los PDFs con contraseña se guardan de nuevo con la misma contraseña, salvo que uses «Quitar contraseña y restricciones». Si solo tenían restricciones, se mantienen, pero la contraseña de permisos original no se puede recuperar y se cambia por una aleatoria.
+- Los PDFs con contraseña se guardan de nuevo con la misma contraseña, salvo que uses «Quitar contraseña y restricciones». Si solo tenían restricciones, se mantienen, pero la contraseña de permisos original no se puede recuperar y se cambia por una aleatoria. Unir, dividir, extraer, comprimir y OCR crean copias **sin** proteger; la app avisa antes.
 - **La redacción** no revisa archivos adjuntos ni texto dentro de imágenes que no hayas tapado. Al tapar una zona, los fragmentos de menos de 3 letras no se buscan en los datos ocultos.
 - No incluye: comparar documentos, Word/Excel ↔ PDF, comentarios compartidos, firma con certificado, PDF/A, accesibilidad.
 

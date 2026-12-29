@@ -899,6 +899,8 @@ class MainWindow(QMainWindow):
                                               f"{base}_extracto.pdf"))
         if not path:
             return
+        if not self._confirm_unprotected(self._is_protected(v)):
+            return
         try:
             ops.extract_pages(v.doc, pages, path)
         except Exception as ex:  # noqa: BLE001
@@ -977,6 +979,22 @@ class MainWindow(QMainWindow):
         d = os.path.dirname(v.path) if v.path else (self._last_dir() or os.path.expanduser("~"))
         return os.path.join(d, name)
 
+    @staticmethod
+    def _is_protected(v: DocView) -> bool:
+        return bool(v.password) or v.restrictions is not None
+
+    def _confirm_unprotected(self, protected: bool) -> bool:
+        """Las copias se crean sin cifrar: avisa si el original estaba protegido."""
+        if not protected:
+            return True
+        r = QMessageBox.warning(
+            self, "Copia sin proteger",
+            "El original está protegido, pero el resultado se guardará sin contraseña ni restricciones.\n"
+            "Si lo necesitas, ábrelo después y usa Documento ▸ Proteger con contraseña.\n\n¿Continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        return r == QMessageBox.StandardButton.Yes
+
     def edit_metadata(self) -> None:
         v = self._need_view()
         if not v:
@@ -993,6 +1011,12 @@ class MainWindow(QMainWindow):
         if dlg.exec() != dialogs.MergeDialog.DialogCode.Accepted:
             return
         items, out, bm = dlg.items(), dlg.out_path(), dlg.bookmarks()
+        try:
+            protected = any(pw or ops.get_restrictions(p, pw) is not None for p, pw in items)
+        except Exception:  # noqa: BLE001
+            protected = False  # archivo ilegible: el error lo muestra la propia unión
+        if not self._confirm_unprotected(protected):
+            return
         ok, pages = dialogs.run_task(self, "Unir PDFs",
                                      lambda prog, cancel: ops.merge_pdfs(items, out, bm, prog),
                                      "Uniendo archivos…")
@@ -1006,6 +1030,8 @@ class MainWindow(QMainWindow):
             return
         dlg = dialogs.SplitDialog(self, v.page_count, self._base_name(v))
         if dlg.exec() != dialogs.SplitDialog.DialogCode.Accepted:
+            return
+        if not self._confirm_unprotected(self._is_protected(v)):
             return
         data, groups, out_dir, base = ops.snapshot(v.doc), dlg.groups(), dlg.out_dir(), dlg.base_name()
 
@@ -1029,6 +1055,8 @@ class MainWindow(QMainWindow):
             os.path.dirname(v.path) if v.path else (self._last_dir() or os.path.expanduser("~")),
             self._base_name(v)))
         if dlg.exec() != dialogs.CompressDialog.DialogCode.Accepted:
+            return
+        if not self._confirm_unprotected(self._is_protected(v)):
             return
         level, out = dlg.values()
 
@@ -1055,6 +1083,8 @@ class MainWindow(QMainWindow):
             os.path.dirname(v.path) if v.path else (self._last_dir() or os.path.expanduser("~")),
             self._base_name(v)))
         if dlg.exec() != dialogs.OcrDialog.DialogCode.Accepted:
+            return
+        if not self._confirm_unprotected(self._is_protected(v)):
             return
         val = dlg.values()
         data = ops.snapshot(v.doc)
