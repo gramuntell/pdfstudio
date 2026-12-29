@@ -73,6 +73,7 @@ class DocView(QAbstractScrollArea):
         self.doc = doc
         self.path = path
         self.password = password
+        self.restrictions: Optional[int] = None  # permisos del PDF original (ops.get_restrictions)
         self.dirty = False
 
         self.zoom = 1.0

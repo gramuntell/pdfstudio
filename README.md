@@ -35,7 +35,7 @@ El OCR usa los datos de idioma de Tesseract. No hace falta instalar nada más pa
 | Documento | Unir, dividir (por rangos / cada N / una por archivo), comprimir (4 niveles), proteger con contraseña (AES-256), quitar contraseña, propiedades, marcadores, exportar a PNG/JPG, imágenes a PDF, buscar en una carpeta de PDFs, imprimir |
 | Formularios y firma | Rellenar campos (texto, casillas, desplegables), firma dibujada o desde foto (se guarda para reutilizarla), insertar imágenes |
 | Edición | Editar texto (línea completa), reemplazar/eliminar/guardar imágenes existentes |
-| Privacidad | Redacción real (marcar zonas o buscar texto → aplicar elimina el contenido), aplanar anotaciones |
+| Privacidad | Redacción real (marcar zonas o buscar texto → aplicar elimina el contenido y ese mismo texto en propiedades, marcadores, notas, formularios y enlaces), aplanar anotaciones |
 | OCR | Convierte escaneos en PDFs con texto buscable (español/inglés u otros idiomas instalados) |
 
 Todo se puede deshacer con Ctrl+Z hasta 15 pasos por pestaña. **Guardar sobrescribe el archivo original**; usa «Guardar como» si quieres conservarlo.
@@ -50,7 +50,8 @@ Ctrl+O abrir · Ctrl+S guardar · Ctrl+Shift+S guardar como · Ctrl+P imprimir �
 - **La firma es una imagen**, no una firma digital con certificado.
 - **Formularios:** se rellenan campos AcroForm estándar. No se ejecutan los scripts de JavaScript de los formularios (cálculos automáticos) ni se soportan formularios XFA.
 - **Las restricciones de un PDF protegido** (imprimir/copiar/modificar) son orientativas: algunos programas las ignoran. Lo que protege de verdad es la contraseña para abrir.
-- Los PDFs con contraseña se guardan de nuevo con la misma contraseña, salvo que uses «Quitar contraseña».
+- Los PDFs con contraseña se guardan de nuevo con la misma contraseña, salvo que uses «Quitar contraseña y restricciones». Si solo tenían restricciones, se mantienen, pero la contraseña de permisos original no se puede recuperar y se cambia por una aleatoria.
+- **La redacción** no revisa archivos adjuntos ni texto dentro de imágenes que no hayas tapado. Al tapar una zona, los fragmentos de menos de 3 letras no se buscan en los datos ocultos.
 - No incluye: comparar documentos, Word/Excel ↔ PDF, comentarios compartidos, firma con certificado, PDF/A, accesibilidad.
 
 ## Qué se ha probado

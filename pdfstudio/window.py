@@ -191,7 +191,7 @@ class MainWindow(QMainWindow):
         self.a_compress = A("Comprimir…", self.compress)
         self.a_ocr = A("OCR (texto buscable en escaneos)…", self.ocr)
         self.a_protect = A("Proteger con contraseña…", self.protect)
-        self.a_unprotect = A("Quitar contraseña (al guardar)", self.unprotect)
+        self.a_unprotect = A("Quitar contraseña y restricciones (al guardar)", self.unprotect)
         self.a_redact_find = A("Marcar para redactar por texto…", self.redact_by_text)
         self.a_redact_apply = A("Aplicar redacciones…", self.apply_redactions)
         self.a_bake = A("Aplanar anotaciones y campos…", self.bake)
@@ -432,6 +432,7 @@ class MainWindow(QMainWindow):
                 return
         try:
             r = dialogs.open_with_password(self, path)
+            restrictions = ops.get_restrictions(path, r[1]) if r else None
         except Exception as ex:  # noqa: BLE001
             QMessageBox.warning(self, "No se pudo abrir", f"{os.path.basename(path)}\n\n{ex}")
             return
@@ -440,6 +441,7 @@ class MainWindow(QMainWindow):
         doc, pw = r
         is_img = os.path.splitext(path)[1].lower() in ops.IMAGE_EXTS
         view = DocView(doc, None if is_img else path, pw)
+        view.restrictions = restrictions
         if is_img:
             view.dirty = True  # una imagen convertida debe guardarse como PDF
         self._attach(view, os.path.basename(path))
@@ -486,15 +488,20 @@ class MainWindow(QMainWindow):
         if not v.path:
             return self.save_as()
         try:
-            ops.save_doc(v.doc, v.path, v.password)
+            ops.save_doc(v.doc, v.path, v.password, restrictions=v.restrictions)
         except Exception as ex:  # noqa: BLE001
             QMessageBox.warning(self, "No se pudo guardar", str(ex))
             return False
         v.dirty = False
         self._set_tab_title(v)
         self._update_state()
-        self.statusBar().showMessage(f"Guardado: {v.path}", 5000)
+        self._saved_message(v)
         return True
+
+    def _saved_message(self, v: DocView) -> None:
+        extra = (" — se mantienen sus restricciones, pero la contraseña de permisos original ya no sirve"
+                 if v.restrictions is not None else "")
+        self.statusBar().showMessage(f"Guardado: {v.path}{extra}", 10000 if extra else 5000)
 
     def save_as(self) -> bool:
         v = self._need_view()
@@ -509,7 +516,7 @@ class MainWindow(QMainWindow):
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
         try:
-            ops.save_doc(v.doc, path, v.password)
+            ops.save_doc(v.doc, path, v.password, restrictions=v.restrictions)
         except Exception as ex:  # noqa: BLE001
             QMessageBox.warning(self, "No se pudo guardar", str(ex))
             return False
@@ -519,7 +526,7 @@ class MainWindow(QMainWindow):
         self._add_recent(v.path)
         self._set_tab_title(v)
         self._update_state()
-        self.statusBar().showMessage(f"Guardado: {v.path}", 5000)
+        self._saved_message(v)
         return True
 
     def print_document(self) -> None:
@@ -694,7 +701,7 @@ class MainWindow(QMainWindow):
         self.a_undo.setEnabled(bool(v and v.can_undo()))
         self.a_redo.setEnabled(bool(v and v.can_redo()))
         self.a_copy.setEnabled(bool(v and v.has_selection()) or isinstance(QApplication.focusWidget(), QLineEdit))
-        self.a_unprotect.setEnabled(bool(v and v.password))
+        self.a_unprotect.setEnabled(bool(v and (v.password or v.restrictions is not None)))
 
     # ------------------------------------------------------------------ #
     # Herramientas y parámetros
@@ -1083,12 +1090,13 @@ class MainWindow(QMainWindow):
 
     def unprotect(self) -> None:
         v = self._need_view()
-        if not v or not v.password:
+        if not v or (not v.password and v.restrictions is None):
             return
         v.password = None
+        v.restrictions = None
         v.dirty = True
         self._on_modified(v)
-        self.statusBar().showMessage("La contraseña se quitará al guardar este documento.", 8000)
+        self.statusBar().showMessage("La contraseña y las restricciones se quitarán al guardar este documento.", 8000)
 
     def redact_by_text(self) -> None:
         v = self._need_view()
@@ -1112,10 +1120,13 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Redacciones", "No hay zonas marcadas para redactar.\n"
                                     "Usa la herramienta «Redactar» o Documento ▸ Marcar para redactar por texto.")
             return
+        k = v.doc.embfile_count()
+        adjuntos = f"\n\nOjo: este PDF lleva {k} archivo(s) adjunto(s), que no se revisan." if k else ""
         r = QMessageBox.warning(
             self, "Aplicar redacciones",
             f"Se eliminará de forma permanente el contenido bajo {n} zona(s) marcada(s) (texto, imagen y "
-            "gráficos). Puedes deshacerlo con Ctrl+Z hasta que guardes.\n\n¿Continuar?",
+            "gráficos), y ese mismo texto en propiedades, marcadores, notas, formularios y enlaces. "
+            f"Puedes deshacerlo con Ctrl+Z.{adjuntos}\n\n¿Continuar?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
         if r == QMessageBox.StandardButton.Yes:
             ok, done = v.run_edit(lambda: ops.apply_redactions(v.doc), pages=None)

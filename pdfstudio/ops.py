@@ -102,6 +102,20 @@ def open_pdf(path: str, password: Optional[str] = None):
     return doc, None
 
 
+def get_restrictions(path: str, password: Optional[str] = None) -> Optional[int]:
+    """Permisos (/P) que limitan a quien abre el PDF, o None si no hay límites
+    (sin cifrar, o abierto con la contraseña de permisos)."""
+    if os.path.splitext(path)[1].lower() in IMAGE_EXTS:
+        return None
+    with pymupdf.open(path, filetype="pdf") as d:
+        kind, value = d.xref_get_key(-1, "Encrypt/P")
+        if kind != "int":
+            return None
+        if d.authenticate(password or "") & 4:  # 4 = contraseña de propietario
+            return None
+        return int(value)
+
+
 def snapshot(doc) -> bytes:
     return doc.tobytes(garbage=0, encryption=pymupdf.PDF_ENCRYPT_NONE)
 
@@ -110,11 +124,17 @@ def from_snapshot(data: bytes):
     return pymupdf.open(stream=data, filetype="pdf")
 
 
-def save_doc(doc, path: str, password: Optional[str] = None, compact: bool = True) -> None:
-    """Guarda de forma segura (archivo temporal + reemplazo)."""
+def save_doc(doc, path: str, password: Optional[str] = None, compact: bool = True,
+             restrictions: Optional[int] = None) -> None:
+    """Guarda de forma segura (archivo temporal + reemplazo). Con `restrictions`
+    (ver get_restrictions) conserva los permisos; la contraseña de permisos original
+    no se puede recuperar del archivo, así que se sustituye por una aleatoria."""
     tmp = path + ".tmp~"
     kw: dict = dict(garbage=3 if compact else 0, deflate=True)
-    if password:
+    if restrictions is not None:
+        kw.update(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=password or "",
+                  owner_pw=secrets.token_urlsafe(18), permissions=restrictions)
+    elif password:
         kw.update(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password)
     else:
         kw.update(encryption=pymupdf.PDF_ENCRYPT_NONE)
@@ -525,6 +545,11 @@ def insert_image(page, rect, *, filename: Optional[str] = None, stream: Optional
     page.insert_image(r, filename=filename, stream=stream, keep_proportion=True, overlay=True)
 
 
+# Las marcas creadas buscando un texto lo llevan anotado, para borrarlo también de
+# los datos ocultos al aplicar (sobrevive a deshacer y a guardar sin aplicar).
+_TERM_MARK = "pdfstudio:texto"
+
+
 def add_redaction(page, rect) -> None:
     r = _rect_page(rect)
     if r.width < 2 or r.height < 2:
@@ -536,7 +561,8 @@ def mark_search_for_redaction(doc, term: str) -> int:
     n = 0
     for page in doc:
         for r in page.search_for(term):
-            page.add_redact_annot(r, fill=(0, 0, 0))
+            a = page.add_redact_annot(r, fill=(0, 0, 0))
+            a.set_info(content=term, subject=_TERM_MARK)
             n += 1
     return n
 
@@ -545,15 +571,107 @@ def count_redactions(doc) -> int:
     return sum(1 for page in doc for a in page.annots() if a.type[0] == pymupdf.PDF_ANNOT_REDACT)
 
 
-def apply_redactions(doc) -> int:
-    n = 0
+def _term_regex(term: str, whole_word: bool) -> str:
+    rx = r"\s+".join(re.escape(w) for w in term.split())
+    return rf"(?<!\w){rx}(?!\w)" if whole_word else rx
+
+
+def _redacted_patterns(page, marks: Sequence[dict]) -> set[str]:
+    """Expresiones con el texto que tapan las marcas: el buscado y, línea a línea, el de las zonas."""
+    out = set()
+    words = page.get_text("words", sort=True)
+    for m in marks:
+        if m["subject"] == _TERM_MARK:
+            if m["content"].strip():
+                out.add(_term_regex(m["content"], False))
+            continue
+        lines: dict = {}
+        for w in words:
+            if m["rect"].contains(pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)):
+                lines.setdefault((w[5], w[6]), []).append(w[4])
+        for ws in lines.values():
+            text = " ".join(ws).strip(" .,;:()")
+            if len(text) >= 3:  # algo más corto borraría texto que no tiene que ver
+                out.add(_term_regex(text, True))
+    return out
+
+
+def _delete_covered_widgets(page, rects: Sequence) -> None:
+    """MuPDF no borra los campos de formulario que quedan bajo una redacción."""
+    doc = page.parent
+    covered = [w for w in (page.widgets() or [])
+               if any(not (pymupdf.Rect(w.rect) & (r + (1, 1, -1, -1))).is_empty for r in rects)]
+    for w in covered:
+        for key in ("V", "DV", "RV"):
+            doc.xref_set_key(w.xref, key, "null")
+        page.delete_widget(w)
+
+
+# Claves con texto en marcadores, notas, campos y etiquetas de accesibilidad.
+_TEXT_KEYS = ("Title", "Contents", "RC", "RV", "V", "DV", "T", "TU", "Subj", "Alt", "ActualText", "E")
+
+
+def _scrub_hidden(doc, patterns: set[str]) -> None:
+    """Quita el texto redactado de propiedades, marcadores, notas, formularios y enlaces."""
+    # las expresiones largas primero, para que una corta no rompa una coincidencia mayor
+    rx = re.compile("|".join(sorted(patterns, key=len, reverse=True)), re.IGNORECASE)
+
+    def clean(xref: int, keys) -> bool:
+        changed = False
+        for key in keys:
+            kind, value = doc.xref_get_key(xref, key)
+            if kind == "string" and rx.search(value):
+                doc.xref_set_key(xref, key, pymupdf.get_pdf_str(rx.sub("***", value)))
+                changed = True
+        return changed
+
+    changed = set()
+    for x in range(1, doc.xref_length()):
+        if clean(x, _TEXT_KEYS):
+            changed.add(x)
+            for key in ("RC", "RV"):  # versión con formato: puede partir el texto entre etiquetas
+                if doc.xref_get_key(x, key)[0] != "null":
+                    doc.xref_set_key(x, key, "null")
+    kind, value = doc.xref_get_key(-1, "Info")
+    if kind == "xref":
+        info = int(value.split()[0])
+        clean(info, doc.xref_get_keys(info))
+    doc.del_xml_metadata()  # copia de las propiedades en XML
     for page in doc:
-        c = sum(1 for a in page.annots() if a.type[0] == pymupdf.PDF_ANNOT_REDACT)
+        for link in page.get_links():
+            if rx.search(link.get("uri") or ""):
+                page.delete_link(link)
+        if changed:  # rehacer el aspecto visible de lo que ha cambiado
+            for a in page.annots():
+                if a.xref in changed and a.type[0] == pymupdf.PDF_ANNOT_FREE_TEXT:
+                    a.update()
+            for w in page.widgets() or []:
+                parent = doc.xref_get_key(w.xref, "Parent")
+                if w.xref in changed or (parent[0] == "xref" and int(parent[1].split()[0]) in changed):
+                    w.update()
+    doc.init_doc()  # PyMuPDF guarda en memoria propiedades y marcadores
+
+
+def apply_redactions(doc) -> int:
+    """Elimina el contenido marcado y las copias de ese texto en los datos ocultos."""
+    n = 0
+    patterns: set[str] = set()
+    for page in doc:
+        marks = [dict(rect=pymupdf.Rect(a.rect), content=a.info.get("content") or "",
+                      subject=a.info.get("subject") or "")
+                 for a in page.annots() if a.type[0] == pymupdf.PDF_ANNOT_REDACT]
+        c = len(marks)
         if c:
+            patterns |= _redacted_patterns(page, marks)
+            _delete_covered_widgets(page, [m["rect"] for m in marks])
             page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
                                   graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
                                   text=pymupdf.PDF_REDACT_TEXT_REMOVE)
             n += c
+    if patterns:
+        _scrub_hidden(doc, patterns)
+    elif n:
+        doc.del_xml_metadata()
     return n
 
 
@@ -652,9 +770,15 @@ def _stash_redactions(page) -> list:
     keep = []
     for a in list(page.annots()):
         if a.type[0] == pymupdf.PDF_ANNOT_REDACT:
-            keep.append((pymupdf.Rect(a.rect), a.colors.get("fill")))
+            keep.append((pymupdf.Rect(a.rect), a.colors.get("fill"), a.info))
             page.delete_annot(a)
     return keep
+
+
+def _restore_redactions(page, keep: Sequence) -> None:
+    for r, fill, info in keep:
+        a = page.add_redact_annot(r, fill=fill or (0, 0, 0))
+        a.set_info(content=info.get("content") or "", subject=info.get("subject") or "")
 
 
 # Distancia (en múltiplos del tamaño de fuente) entre el borde superior de la caja
@@ -693,8 +817,7 @@ def replace_text(page, info: dict, new_text: str) -> None:
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
-    for r, fill in keep:
-        page.add_redact_annot(r, fill=fill or (0, 0, 0))
+    _restore_redactions(page, keep)
     if not new_text.strip():
         return
     if _needs_unicode(new_text):
@@ -719,8 +842,7 @@ def remove_image_area(page, bbox) -> None:
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_NONE)
-    for r, fill in keep:
-        page.add_redact_annot(r, fill=fill or (0, 0, 0))
+    _restore_redactions(page, keep)
 
 
 def replace_image(page, xref: int, path: str) -> None:
